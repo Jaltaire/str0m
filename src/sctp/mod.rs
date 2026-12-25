@@ -63,6 +63,7 @@ pub(crate) struct RtcSctp {
     snap_init: Option<SctpInitData>,
     /// Bytes that can be buffered across all streams before `available()` is 0.
     max_buffered_amount: usize,
+    max_timer_backoff: Option<Duration>,
     #[cfg(test)]
     max_payload_size: usize,
 }
@@ -301,7 +302,7 @@ impl RtcSctp {
         #[cfg(test)]
         let max_payload_size = max_payload;
         let mut server_config = ServerConfig::default();
-        server_config.transport = webrtc_transport_config(local_max_message_size);
+        server_config.transport = webrtc_transport_config(local_max_message_size, None);
         let endpoint = Endpoint::new(Arc::new(config), Some(Arc::new(server_config)));
         let fake_addr = "1.1.1.1:5000".parse().unwrap();
 
@@ -322,6 +323,7 @@ impl RtcSctp {
             snap_enabled: false,
             snap_init: None,
             max_buffered_amount: DEFAULT_MAX_BUFFERED_AMOUNT,
+            max_timer_backoff: None,
             #[cfg(test)]
             max_payload_size,
         }
@@ -372,7 +374,8 @@ impl RtcSctp {
                 )));
             }
 
-            let config = snap_data.into_client_config(self.local_max_message_size);
+            let config =
+                snap_data.into_client_config(self.local_max_message_size, self.max_timer_backoff);
             debug!(
                 "New {} association (out-of-band: true)",
                 if client { "local" } else { "server" },
@@ -395,7 +398,8 @@ impl RtcSctp {
             set_state(&mut self.state, RtcSctpState::Established);
         } else if client {
             // Normal client path: initiate the SCTP association.
-            let config = SctpInitData::default().into_client_config(self.local_max_message_size);
+            let config = SctpInitData::default()
+                .into_client_config(self.local_max_message_size, self.max_timer_backoff);
 
             debug!("New local association (out-of-band: false)");
             let (handle, mut assoc) = self
@@ -426,6 +430,16 @@ impl RtcSctp {
     pub fn enable_snap(&mut self) {
         self.snap_enabled = true;
         self.snap_init.get_or_insert_with(SctpInitData::new);
+    }
+
+    /// Takes effect on an association that starts later.
+    pub fn set_max_timer_backoff(&mut self, max_timer_backoff: Option<Duration>) {
+        self.max_timer_backoff = max_timer_backoff;
+        let mut server_config = ServerConfig::default();
+        server_config.transport =
+            webrtc_transport_config(self.local_max_message_size, max_timer_backoff);
+        self.endpoint
+            .set_server_config(Some(Arc::new(server_config)));
     }
 
     pub fn set_max_buffered_amount(&mut self, max_buffered_amount: usize) {

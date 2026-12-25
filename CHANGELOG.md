@@ -1,5 +1,7 @@
 # Unreleased
 
+  * Bound how long SCTP backs off with `set_sctp_max_timer_backoff`
+
 # 0.25.0
 
   * Reject SDP with conflicting RTX apt values instead of panicking #1113

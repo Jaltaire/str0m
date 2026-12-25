@@ -52,6 +52,7 @@ pub struct RtcConfig {
     pub(crate) send_buffer_video: usize,
     pub(crate) sctp_max_buffered_amount: usize,
     pub(crate) sctp_max_message_size: u32,
+    pub(crate) sctp_max_timer_backoff: Option<Duration>,
     pub(crate) rtp_mode: bool,
     pub(crate) enable_raw_packets: bool,
     pub(crate) dtls_version: DtlsVersion,
@@ -725,6 +726,43 @@ impl RtcConfig {
         self.sctp_max_message_size
     }
 
+    /// Sets the longest that SCTP waits between two tries to reach a peer that does
+    /// not acknowledge.
+    ///
+    /// SCTP retransmits on a timer that doubles each time it expires, up to 60 seconds,
+    /// and sends little or nothing new until the peer acknowledges something. When a path
+    /// returns after an outage, the data channels stand still until the next expiry, which
+    /// can be as far away as the outage was long.
+    ///
+    /// A bound recovers sooner. It costs one packet for each expiry while the path is down.
+    /// SCTP still never retransmits sooner than the timeout it computes from the round
+    /// trips it measures, which is at least 1 second, so a slow path is not taken for a
+    /// lossy one, and a bound below that changes nothing further. For comparison,
+    /// libwebrtc uses 3 seconds.
+    ///
+    /// Defaults to `None`, which leaves the doubling bounded at 60 seconds.
+    pub fn set_sctp_max_timer_backoff(mut self, duration: Option<Duration>) -> Self {
+        self.sctp_max_timer_backoff = duration;
+        self
+    }
+
+    /// Returns the longest that SCTP waits between two tries, when it is set.
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # use str0m::RtcConfig;
+    /// let config = RtcConfig::new();
+    ///
+    /// // Defaults to `None`.
+    /// assert_eq!(config.sctp_max_timer_backoff(), None);
+    ///
+    /// let config = config.set_sctp_max_timer_backoff(Some(Duration::from_secs(3)));
+    /// assert_eq!(config.sctp_max_timer_backoff(), Some(Duration::from_secs(3)));
+    /// ```
+    pub fn sctp_max_timer_backoff(&self) -> Option<Duration> {
+        self.sctp_max_timer_backoff
+    }
+
     /// Make the entire Rtc be in RTP mode.
     ///
     /// This means all media, read from [`RtpPacket`][crate::rtp::RtpPacket] and written to
@@ -904,6 +942,7 @@ impl Default for RtcConfig {
             send_buffer_video: 1000,
             sctp_max_buffered_amount: crate::sctp::DEFAULT_MAX_BUFFERED_AMOUNT,
             sctp_max_message_size: crate::sctp::LOCAL_MAX_MESSAGE_SIZE,
+            sctp_max_timer_backoff: None,
             rtp_mode: false,
             enable_raw_packets: false,
             dtls_version: DtlsVersion::Dtls12,
