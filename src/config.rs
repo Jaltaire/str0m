@@ -734,11 +734,16 @@ impl RtcConfig {
     /// returns after an outage, the data channels stand still until the next expiry, which
     /// can be as far away as the outage was long.
     ///
-    /// A bound recovers sooner. It costs one packet for each expiry while the path is down.
+    /// A bound recovers sooner. Its cost is that each expiry may send again everything
+    /// that was in flight, for as long as the path is down.
+    ///
     /// SCTP still never retransmits sooner than the timeout it computes from the round
-    /// trips it measures, which is at least 1 second, so a slow path is not taken for a
-    /// lossy one, and a bound below that changes nothing further. For comparison,
-    /// libwebrtc uses 3 seconds.
+    /// trips it measures, which is at least 1 second, so a bound below that changes nothing
+    /// further, and a path that is slow from the start is not taken for a lossy one. If
+    /// round trips grow well past the bound during a session, the computed timeout may not
+    /// follow, and data is then sent again before its acknowledgement can arrive.
+    ///
+    /// For comparison, libwebrtc bounds the retransmission of data at 3 seconds.
     ///
     /// Defaults to `None`, which leaves the doubling bounded at 60 seconds.
     pub fn set_sctp_max_timer_backoff(mut self, duration: Option<Duration>) -> Self {
