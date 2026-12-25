@@ -1321,6 +1321,7 @@ impl Rtc {
             sctp.enable_snap();
         }
         sctp.set_max_buffered_amount(config.sctp_max_buffered_amount);
+        sctp.set_max_timer_backoff(config.sctp_max_timer_backoff);
 
         Ok(Rtc {
             state: RtcState::Alive,

@@ -932,3 +932,83 @@ pub fn channel_config_with_protocol() -> Result<(), RtcError> {
 
     Ok(())
 }
+
+/// How long after an outage of `outage` a message written at its start arrives.
+fn message_arrives_after_outage(
+    config: impl Fn(RtcConfig) -> RtcConfig,
+    outage: Duration,
+) -> Result<Duration, RtcError> {
+    init_log();
+    init_crypto_default();
+
+    let now = Instant::now();
+    let (mut l, mut r) = connect_l_r_with_rtc(
+        config(Rtc::builder()).build(now),
+        config(Rtc::builder()).build(now),
+    );
+    let cid = l.direct_api().create_data_channel(ChannelConfig {
+        label: "outage".into(),
+        negotiated: Some(1),
+        ..Default::default()
+    });
+    r.direct_api().create_data_channel(ChannelConfig {
+        label: "outage".into(),
+        negotiated: Some(1),
+        ..Default::default()
+    });
+    while l.channel(cid).is_none() {
+        progress(&mut l, &mut r)?;
+    }
+
+    // Until a round trip is measured, SCTP retransmits at its initial timeout.
+    assert!(l.channel(cid).unwrap().write(true, b"before the outage")?);
+    let settled = l.last + Duration::from_secs(1);
+    while l.last < settled {
+        progress(&mut l, &mut r)?;
+    }
+
+    let start = l.last.max(r.last);
+    let end = start + outage;
+    assert!(l.channel(cid).unwrap().write(true, b"through the outage")?);
+    let mut now = start;
+    while now < end {
+        poll_without_delivering_network(&mut l, now)?;
+        poll_without_delivering_network(&mut r, now)?;
+        now += Duration::from_millis(10);
+    }
+
+    l.last = end;
+    r.last = end;
+    loop {
+        progress(&mut l, &mut r)?;
+        let arrived = r.events.iter().find_map(|(at, event)| match event {
+            Event::ChannelData(data) if data.data == b"through the outage" => Some(*at),
+            _ => None,
+        });
+        if let Some(at) = arrived {
+            return Ok(at.saturating_duration_since(end));
+        }
+        assert!(l.last < end + Duration::from_secs(120));
+    }
+}
+
+#[test]
+pub fn data_channel_recovers_soon_after_an_outage_when_the_backoff_is_bounded()
+-> Result<(), RtcError> {
+    // SCTP retransmits about 1, 3, and 7 seconds after the message. Unbounded, the next
+    // retransmission is 8 seconds later, though the path returns after half a second.
+    let outage = Duration::from_millis(7_500);
+    let recovers = |backoff: Option<Duration>| {
+        message_arrives_after_outage(|config| config.set_sctp_max_timer_backoff(backoff), outage)
+    };
+
+    let after = recovers(None)?;
+    assert!(after > Duration::from_secs(5), "{after:?}");
+
+    let after = recovers(Some(Duration::from_secs(3)))?;
+    assert!(after <= Duration::from_millis(3_050), "{after:?}");
+
+    let after = recovers(Some(Duration::from_secs(1)))?;
+    assert!(after <= Duration::from_millis(1_050), "{after:?}");
+    Ok(())
+}

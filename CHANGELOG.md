@@ -1,5 +1,6 @@
 # Unreleased
 
+  * Bound how long SCTP backs off with `set_sctp_max_timer_backoff`
   * Generate each media or ICE identifier with one random fill #1258
   * Send a PictureID in VP8 packets by default #1251
   * Accept only AEAD cipher suites for OpenSSL DTLS 1.2 #1250
